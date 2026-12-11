@@ -594,6 +594,11 @@ document.addEventListener('visibilitychange', () => {
   sync?.sync(); // 閉じるときは送り、戻ったときは他の端末の変更を受け取る
 });
 window.addEventListener('online', () => sync?.sync());
+// 開いたままの画面にも他の端末の変更を反映する。入力中は、書きかけの値を消さないよう見送る。
+setInterval(() => {
+  if (!sync || locked() || document.hidden || dialog.open || document.activeElement?.matches('input, select')) return;
+  sync.sync();
+}, 60_000);
 window.addEventListener('offline', renderSyncState);
 
 async function start() {
