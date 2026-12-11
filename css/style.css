@@ -30,7 +30,7 @@ button { background: none; border: 0; cursor: pointer; touch-action: manipulatio
 .text-btn { min-height: 44px; padding: 0; text-decoration: underline; text-underline-offset: 4px; text-decoration-thickness: 1px; }
 .solid { background: var(--fill); color: var(--on-fill); min-height: 48px; padding: 8px 20px; font-weight: 700; text-align: left; }
 @media (hover: hover) {
-  .text-btn:hover, .crumbs a:hover, .row a:hover .name, .history a:hover b { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
+  .text-btn:hover, .edit:hover, .crumbs a:hover, .row a:hover .name, .history a:hover b { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 4px; }
   .stepper button:hover, .check:hover, .toggle:hover, .tools button:hover, .history button:hover { background: var(--field); }
 }
 
@@ -44,10 +44,20 @@ button { background: none; border: 0; cursor: pointer; touch-action: manipulatio
 #action:empty { display: none; }
 #action { position: fixed; inset: auto 0 0; z-index: 1; background: var(--ground); border-top: 1px solid var(--ink); padding: 8px var(--gutter) calc(8px + env(safe-area-inset-bottom)); }
 #action > * { display: flex; justify-content: space-between; align-items: center; gap: 16px; width: 100%; min-height: 60px; padding: 8px 18px; background: var(--fill); color: var(--on-fill); text-align: left; font-size: 17px; touch-action: manipulation; }
-#action > * > * { pointer-events: none; }
+#action > :not(.move) > * { pointer-events: none; }
 #action span { flex: none; }
 #action b { text-align: right; }
-#action > :active { opacity: .8; }
+#action > button:active, #action > a:active { opacity: .8; }
+
+/* 項目の移動 */
+#action > .move { display: grid; grid-template-columns: repeat(4, 1fr) 1.5fr; gap: 8px; padding: 0; background: none; color: inherit; max-width: 480px; }
+.move p { grid-column: 1 / -1; font-size: 15px; font-weight: 700; }
+.move button { min-height: 56px; padding: 0; border: 1px solid var(--ink); font-size: 22px; touch-action: manipulation; }
+.move button:disabled { opacity: .3; cursor: default; }
+.move .finish { background: var(--fill); color: var(--on-fill); border-color: var(--fill); font-size: 17px; font-weight: 700; }
+.row.moving { background: var(--fill); color: var(--on-fill); box-shadow: -8px 0 var(--fill), 8px 0 var(--fill); }
+.row.moving :is(.no, .meta, .meta b, .name) { color: inherit; }
+body:has(.move) .edit { visibility: hidden; }
 .shell { padding: 0 var(--gutter) 80px; }
 #page:focus { outline: none; }
 section { margin-top: 48px; }
@@ -67,6 +77,7 @@ section { margin-top: 48px; }
 .row.d1 .name { font-size: 18px; font-weight: 700; }
 .row [aria-current] .name { font-weight: 700; text-decoration: underline; text-decoration-thickness: 3px; text-underline-offset: 5px; }
 .row .no { display: inline-block; } /* 下線を番号に及ぼさない */
+.edit { flex: none; width: 44px; padding: 0; text-align: right; font-size: 13px; color: var(--muted); }
 .toggle { flex: none; width: 48px; margin-left: 4px; font-size: 22px; line-height: 1; }
 
 .add { display: flex; margin-top: 28px; border: 1px solid var(--ink); }
@@ -147,6 +158,7 @@ section { margin-top: 48px; }
 dialog { border: 0; border-top: 8px solid var(--ink); background: var(--ground); color: var(--ink); padding: 24px var(--gutter); width: min(560px, 100vw - 24px); max-height: calc(100dvh - 24px); margin: auto; }
 dialog::backdrop { background: rgb(0 0 0 / .6); }
 dialog h2 { font-size: 28px; margin-bottom: 20px; }
+dialog h2:focus { outline: none; }
 dialog p + p { margin-top: 12px; }
 dialog .tools + p { margin-top: 24px; }
 dialog label { display: block; font-weight: 700; font-size: 14px; margin-top: 16px; }
@@ -189,7 +201,7 @@ body:has(#action > *) #status { bottom: calc(77px + env(safe-area-inset-bottom))
 @media (min-width: 900px) {
   :root { --gutter: 32px; }
   .bar { max-width: 1320px; }
-  #action { display: none; }
+  #action:not(:has(.move)) { display: none; }
   body #status, body:has(#action > *) #status { bottom: 0; }
   .shell { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 7fr); gap: 64px; max-width: 1320px; align-items: start; }
   .shell:has(#page:empty) { grid-template-columns: minmax(0, 1fr); }

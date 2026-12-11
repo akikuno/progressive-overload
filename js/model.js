@@ -64,6 +64,32 @@ export function reorderNode(data, id, delta) {
   siblings.forEach((n, k) => { n.order = k; });
 }
 
+/** 一つ上の階層へ出し、元の親のすぐ後ろに置く */
+export function outdentNode(data, id) {
+  const node = getNode(data, id);
+  const parent = getNode(data, node.parentId);
+  if (!parent) return;
+  const siblings = childrenOf(data, parent.parentId);
+  siblings.splice(siblings.indexOf(parent) + 1, 0, node);
+  node.parentId = parent.parentId;
+  siblings.forEach((n, k) => { n.order = k; });
+}
+
+/** 一つ前の兄弟の下に入れ、その末尾に置く */
+export function indentNode(data, id) {
+  const siblings = childrenOf(data, getNode(data, id).parentId);
+  const previous = siblings[siblings.findIndex((n) => n.id === id) - 1];
+  if (previous) moveNode(data, id, previous.id);
+}
+
+/** 今の位置から動かせる方向 */
+export function movesOf(data, id) {
+  const { parentId } = getNode(data, id);
+  const siblings = childrenOf(data, parentId);
+  const i = siblings.findIndex((n) => n.id === id);
+  return { up: i > 0, down: i < siblings.length - 1, out: parentId !== null, in: i > 0 };
+}
+
 /** 構成と設定だけを複製する。記録はコピーしない。 */
 export function duplicateNode(data, id) {
   const source = getNode(data, id);

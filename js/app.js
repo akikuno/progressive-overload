@@ -12,7 +12,7 @@ const ARROW = { up: '↑', down: '↓', same: '→', first: '●' };
 
 let data = store.load();
 const collapsed = store.loadCollapsed();
-const ui = { nodeId: null, date: null, pending: new Map(), metric: 'e1rm', showAll: false };
+const ui = { nodeId: null, editId: null, movingId: null, date: null, pending: new Map(), metric: 'e1rm', showAll: false };
 
 // ---------- 同期 ----------
 const configured = Boolean(GOOGLE_CLIENT_ID && SYNC_URL);
@@ -23,7 +23,8 @@ const sync = configured ? createSync({
   applyData(next) {
     data = next;
     store.save(data);
-    if (ui.nodeId && !m.getNode(data, ui.nodeId)) { dialog.close(); goto(null); } else render();
+    if (dialog.open && ui.editId && !m.getNode(data, ui.editId)) dialog.close(); // 編集中の項目が他の端末で消された
+    if (ui.nodeId && !m.getNode(data, ui.nodeId)) goto(null); else render();
   },
   onChange: renderSyncState,
 }) : null;
@@ -106,12 +107,13 @@ function outlineRows(parentId, depth, prefix) {
     const last = data.sessions.reduce((a, s) => (ids.has(s.nodeId) && s.date > a ? s.date : a), '');
     const own = m.sessionsOf(data, n.id);
     return `<li>
-      <div class="row d${Math.min(depth, 3)}" style="--depth:${Math.min(depth, 7)}">
+      <div class="row d${Math.min(depth, 3)}${n.id === ui.movingId ? ' moving' : ''}" data-id="${esc(n.id)}" style="--depth:${Math.min(depth, 7)}">
         <a href="#/n/${encodeURIComponent(n.id)}"${n.id === ui.nodeId ? ' aria-current="page"' : ''}>
           <span class="name"><span class="no">${no}</span> ${esc(n.name)}</span>
           <span class="meta">${own.length ? `<b>${targetText(nextTarget(n.id))}</b>` : ''}${last ? `<span>${ago(last)}</span>` : ''}</span>
         </a>
         ${kids ? `<button type="button" class="toggle" data-act="toggle" data-id="${esc(n.id)}" data-focus="t-${esc(n.id)}" aria-expanded="${open}" aria-label="${esc(n.name)}の下の階層">${open ? '−' : '+'}</button>` : ''}
+        <button type="button" class="edit" data-act="edit" data-id="${esc(n.id)}" data-focus="e-${esc(n.id)}" aria-label="${esc(n.name)}を編集">編集</button>
       </div>
       ${kids && open ? `<ol>${outlineRows(n.id, depth + 1, no)}</ol>` : ''}
     </li>`;
@@ -177,9 +179,28 @@ function renderGate(message = '') {
   </section>`;
 }
 
+const MOVES = { up: ['↑', '上へ'], down: ['↓', '下へ'], out: ['←', '上の階層へ出す'], in: ['→', 'すぐ上の項目の下に入れる'] };
+
+function renderMove(el) {
+  const can = m.movesOf(data, ui.movingId);
+  el.innerHTML = `<div class="move" role="group" aria-label="項目の移動">
+    <p>「${esc(m.getNode(data, ui.movingId).name)}」を移動</p>
+    ${Object.entries(MOVES).map(([dir, [sign, label]]) => `<button type="button" data-act="move" data-dir="${dir}" data-focus="move-${dir}" aria-label="${label}"${can[dir] ? '' : ' disabled'}>${sign}</button>`).join('')}
+    <button type="button" class="finish" data-act="end-move" data-focus="move-end">完了</button></div>`;
+}
+
+/** 動かす項目を一覧に表示する。たたまれた階層は開く。 */
+function showMoving() {
+  for (const n of m.pathOf(data, ui.movingId).slice(0, -1)) collapsed.delete(n.id);
+  store.saveCollapsed(collapsed);
+  render();
+  $('#outline .row.moving')?.scrollIntoView({ block: 'center' });
+}
+
 /** 画面下の主ボタン。親指の位置から動かさずに、次のセット、次の項目へ進める。 */
 function renderAction() {
   const el = $('#action');
+  if (ui.movingId && m.getNode(data, ui.movingId)) { renderMove(el); return; }
   const node = ui.nodeId && m.getNode(data, ui.nodeId);
   if (!node || !$('#log')) { el.innerHTML = ''; return; }
   const done = m.getSession(data, node.id, currentDate())?.sets.length ?? 0;
@@ -212,7 +233,7 @@ function renderPage() {
   const path = m.pathOf(data, node.id).slice(0, -1);
   page.innerHTML = `
     <nav class="crumbs" aria-label="上の階層"><a href="#/">すべて</a>${path.map((n) => ` / <a href="#/n/${encodeURIComponent(n.id)}">${esc(n.name)}</a>`).join('')}</nav>
-    <div class="title"><h1>${esc(node.name)}</h1><button type="button" class="text-btn" data-act="open-settings" data-focus="settings">設定</button></div>
+    <div class="title"><h1>${esc(node.name)}</h1><button type="button" class="text-btn" data-act="edit" data-id="${esc(node.id)}" data-focus="settings">編集</button></div>
     ${kids.length ? `<section class="sub">${groupSummary(node.id)}<ol class="outline">${outlineRows(node.id, 1, '')}</ol></section>` : ''}
     ${recordable ? '<section id="target"></section><section id="log"></section><section id="progress"></section>' : ''}
     <section class="below">${kids.length ? '' : '<h2>さらに分ける</h2><p class="note">MAX、止めあり、グリップ幅など、条件ごとに目標を分けて追えます。</p>'}${addForm(node.id, '下の階層に追加')}</section>`;
@@ -367,27 +388,28 @@ function checkSet(kind, i) {
 const dialog = $('#dialog');
 function openDialog(html) { dialog.innerHTML = html; dialog.showModal(); }
 
-function openSettings() {
-  const node = m.getNode(data, ui.nodeId);
+function openEdit(id) {
+  ui.editId = id;
+  const node = m.getNode(data, id);
   const { values, from } = m.resolveSettings(data, node.parentId);
   const own = new Set(m.subtree(data, node.id).map((n) => n.id));
   const parents = m.childrenOf(data, null).flatMap((r) => m.subtree(data, r.id)).filter((n) => !own.has(n.id));
   const field = (k, label, attrs) => `<label>${label}<input type="number" name="${k}" ${attrs} value="${node.settings[k] ?? ''}" placeholder="${fmt(values[k])}"><small>空欄なら ${fmt(values[k])}(${from[k] ? `「${esc(from[k].name)}」から継承` : '既定値'})</small></label>`;
-  openDialog(`<form data-form="settings">
-    <h2>設定</h2>
+  openDialog(`<form data-form="edit">
+    <h2 tabindex="-1" autofocus>「${esc(node.name)}」を編集</h2>
     <label>名前<input name="name" required maxlength="80" value="${esc(node.name)}" autocomplete="off"></label>
     <fieldset><legend>目標の決め方</legend><p class="note">ここでの値は、下の階層すべてに引き継がれます。</p>
       <div class="fields">${field('sets', 'セット数', 'min="1" max="20" step="1"')}${field('step', '増やす重量 kg', 'min="0" max="100" step="any"')}${field('repMin', '下限レップ数', 'min="1" max="100" step="1"')}${field('repMax', '上限レップ数', 'min="1" max="100" step="1"')}</div>
     </fieldset>
     <label>上の階層<select name="parent"><option value="">なし(大項目にする)</option>${parents.map((n) => `<option value="${esc(n.id)}"${n.id === node.parentId ? ' selected' : ''}>${esc(m.pathOf(data, n.id).map((p) => p.name).join(' / '))}</option>`).join('')}</select></label>
-    <div class="tools"><button type="button" data-act="reorder" data-dir="-1">上へ移動</button><button type="button" data-act="reorder" data-dir="1">下へ移動</button><button type="button" data-act="duplicate">複製</button><button type="button" data-act="ask-delete">削除</button></div>
+    <div class="tools"><button type="button" data-act="start-move">移動</button><button type="button" data-act="duplicate">複製</button><button type="button" data-act="ask-delete">削除</button></div>
     <p class="error" role="alert"></p>
     <div class="actions"><button type="button" data-act="close">キャンセル</button><button type="submit" class="solid">保存</button></div>
   </form>`);
 }
 
 function openDelete() {
-  const nodes = m.subtree(data, ui.nodeId);
+  const nodes = m.subtree(data, ui.editId);
   const ids = new Set(nodes.map((n) => n.id));
   const count = data.sessions.filter((s) => ids.has(s.nodeId)).length;
   const lost = [nodes.length > 1 && `下の階層の ${nodes.length - 1} 項目`, count && `${count} 件の記録`].filter(Boolean).join('と、');
@@ -403,6 +425,7 @@ function openLogout() {
 }
 
 function openData() {
+  ui.editId = null;
   openDialog(`<h2>データ</h2>
     ${sync ? `<p id="sync-detail">${esc(syncDetail())}</p>
       <div class="tools">${sync.state() === 'expired' ? '<button type="button" data-act="login">Googleでログイン</button>' : '<button type="button" data-act="sync">今すぐ同期</button>'}<button type="button" data-act="logout">ログアウト</button></div>`
@@ -443,8 +466,10 @@ function route() {
   const raw = location.hash.match(/^#\/n\/(.+)$/)?.[1];
   const node = raw && data.nodes.find((n) => encodeURIComponent(n.id) === raw);
   ui.nodeId = node ? node.id : null;
+  if (node) ui.movingId = null;
   ui.date = null;
   ui.showAll = false;
+  if (ui.movingId && m.getNode(data, ui.movingId)) { showMoving(); return; }
   render();
   scrollTo(0, 0);
 }
@@ -485,23 +510,36 @@ const actions = {
   metric({ metric }) { ui.metric = metric; keepFocus(renderProgress); },
   'show-all'() { ui.showAll = true; renderProgress(); },
   'edit-date'({ date }) { ui.date = date; renderRecord(); $('#target').scrollIntoView(); },
-  'open-settings': openSettings,
+  edit({ id }) { openEdit(id); },
   'open-data': openData,
   close() { dialog.close(); },
-  reorder({ dir }) { m.reorderNode(data, ui.nodeId, +dir); commit(); renderOutline(); say('並び順を変えました。'); },
-  duplicate() { const n = m.duplicateNode(data, ui.nodeId); commit(); dialog.close(); goto(n.id); say('記録を除いて複製しました。'); },
+  'start-move'() { ui.movingId = ui.editId; dialog.close(); say(''); goto(null); },
+  'end-move'() { ui.movingId = null; render(); },
+  move({ dir }) {
+    const id = ui.movingId;
+    if (dir === 'out') m.outdentNode(data, id);
+    else if (dir === 'in') m.indentNode(data, id);
+    else m.reorderNode(data, id, dir === 'up' ? -1 : 1);
+    commit();
+    showMoving();
+  },
+  duplicate() { m.duplicateNode(data, ui.editId); commit(); dialog.close(); render(); say('記録を除いて複製しました。'); },
   'ask-delete': openDelete,
   delete() {
-    const { parentId } = m.getNode(data, ui.nodeId);
-    m.deleteNode(data, ui.nodeId);
+    const { name, parentId } = m.getNode(data, ui.editId);
+    m.deleteNode(data, ui.editId);
     commit();
     dialog.close();
-    goto(parentId);
+    if (ui.nodeId && !m.getNode(data, ui.nodeId)) goto(parentId); else render();
+    say(`「${name}」を削除しました。`);
   },
   export() { store.download(data, today()); },
 };
 
 document.addEventListener('click', (e) => {
+  // 移動中は、一覧の項目を押すと開かずに移動の対象を切り替える
+  const row = ui.movingId && e.target.closest('#outline .row a')?.closest('.row');
+  if (row) { e.preventDefault(); ui.movingId = row.dataset.id; render(); return; }
   const el = e.target.closest('[data-act]');
   if (el) actions[el.dataset.act]?.(el.dataset);
 });
@@ -535,6 +573,7 @@ document.addEventListener('change', (e) => {
 });
 
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && ui.movingId && !dialog.open) actions['end-move']();
   if (e.key === 'Enter' && e.target.dataset?.set) e.target.blur();
 });
 document.addEventListener('focusin', (e) => { if (e.target.dataset?.set) e.target.select(); });
@@ -552,8 +591,8 @@ document.addEventListener('submit', (e) => {
     commit();
     render();
     form.isConnected || $(`[data-focus="add-${CSS.escape(parentId ?? 'root')}"]`)?.focus();
-  } else if (form.dataset.form === 'settings') {
-    const node = m.getNode(data, ui.nodeId);
+  } else if (form.dataset.form === 'edit') {
+    const node = m.getNode(data, ui.editId);
     const settings = {};
     for (const k of m.SETTING_KEYS) if (values.get(k) !== '') settings[k] = Number(values.get(k));
     const fail = (text) => { $('.error', form).textContent = text; };

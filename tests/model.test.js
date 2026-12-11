@@ -78,3 +78,21 @@ test('壊れたデータの読み込みを拒否する', () => {
   assert.throws(() => m.parseData(file([node('a', null)], [{ nodeId: 'a', date: '2026-01-01', sets: [{ weight: '10', reps: 1 }] }])));
   assert.throws(() => m.parseData(file([node('a', null)], [{ nodeId: 'a', date: 'x', sets: [{ weight: 10, reps: 1 }] }])));
 });
+
+test('階層の出し入れ', () => {
+  const d = m.emptyData();
+  const [a, b, c] = ['A', 'B', 'C'].map((n) => m.addNode(d, null, n));
+  const names = (id) => m.childrenOf(d, id).map((n) => n.name).join('');
+  assert.deepEqual(m.movesOf(d, a.id), { up: false, down: true, out: false, in: false });
+  m.indentNode(d, a.id); // 前に兄弟がなければ動かない
+  m.outdentNode(d, a.id); // 大項目はそれ以上出せない
+  assert.equal(names(null), 'ABC');
+  m.indentNode(d, b.id);
+  m.indentNode(d, c.id);
+  assert.equal(names(a.id), 'BC');
+  m.addNode(d, null, 'D');
+  m.outdentNode(d, b.id);
+  assert.equal(names(null), 'ABD');
+  assert.equal(names(a.id), 'C');
+  assert.doesNotThrow(() => m.parseData(d));
+});
