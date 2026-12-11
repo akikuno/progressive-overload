@@ -12,7 +12,7 @@ const ARROW = { up: '↑', down: '↓', same: '→', first: '●' };
 
 let data = store.load();
 const collapsed = store.loadCollapsed();
-const ui = { nodeId: null, editId: null, movingId: null, date: null, pending: new Map(), metric: 'e1rm', showAll: false };
+const ui = { nodeId: null, editId: null, movingId: null, month: null, date: null, pending: new Map(), copied: new Set(), metric: 'e1rm', showAll: false };
 
 // ---------- 同期 ----------
 const configured = Boolean(GOOGLE_CLIENT_ID && SYNC_URL);
@@ -55,6 +55,7 @@ const fmtDate = (s) => {
   const [y, mo, d] = s.split('-').map(Number);
   return `${y === new Date().getFullYear() ? '' : `${y}/`}${mo}/${d}`;
 };
+const weekday = (s) => '日月火水木金土'[new Date(`${s}T00:00:00Z`).getUTCDay()];
 const ago = (s) => {
   const n = Math.round((Date.parse(today()) - Date.parse(s)) / 864e5);
   return n <= 0 ? '今日' : n === 1 ? '昨日' : `${n}日前`;
@@ -85,6 +86,8 @@ const loadText = (w) => (w === 0 ? '自重' : `${fmt(w)} kg`);
 const uniform = (reps) => reps.every((r) => r === reps[0]);
 const repsText = (reps) => (uniform(reps) ? `${reps[0]}回 × ${reps.length}` : `${reps.join(', ')}回`);
 const targetText = (t) => `${t.weight === null ? '' : `${loadText(t.weight)} × `}${repsText(t.reps)}`;
+
+function clearDrafts() { ui.pending.clear(); ui.copied.clear(); }
 
 /** 未記録のセット。目標から作り、編集中の値は画面を移っても残す。 */
 function pendingSets(id, date) {
@@ -162,7 +165,38 @@ function renderHome() {
         <span class="date">${fmtDate(s.date)}</span>
         <span class="what"><b>${esc(m.pathOf(data, s.nodeId).slice(-2).map((n) => n.name).join(' / '))}</b><span>${setsText(s.sets)}</span></span>
         ${verdictTag(verdict(m.sessionsOf(data, s.nodeId), s))}
-      </a></li>`).join('')}</ol></section>`;
+      </a></li>`).join('')}</ol><a href="#/log" class="text-btn more">過去の記録をすべて見る</a></section>`;
+}
+
+/** 月ごとのカレンダーと、その月の全記録 */
+function renderPast(month) {
+  const days = new Map();
+  for (const s of data.sessions) if (s.date.startsWith(month)) days.set(s.date, [...(days.get(s.date) ?? []), s]);
+  const first = data.sessions.reduce((a, s) => (s.date < a ? s.date : a), today()).slice(0, 7);
+  const [y, mo] = month.split('-').map(Number);
+  const shift = (n) => new Date(Date.UTC(y, mo - 1 + n, 1)).toISOString().slice(0, 7);
+  const arrow = (to, ok, label, sign) => (ok ? `<a href="#/log/${to}" aria-label="${label}">${sign}</a>` : `<span aria-hidden="true">${sign}</span>`);
+  const blanks = new Date(Date.UTC(y, mo - 1, 1)).getUTCDay();
+  const count = new Date(Date.UTC(y, mo, 0)).getUTCDate();
+  const cells = Array.from({ length: count }, (_, i) => {
+    const date = `${month}-${String(i + 1).padStart(2, '0')}`;
+    return days.has(date)
+      ? `<button type="button" data-act="jump" data-date="${date}" aria-label="${mo}月${i + 1}日の記録へ">${i + 1}</button>`
+      : `<span${date === today() ? ' class="today"' : ''}>${i + 1}</span>`;
+  });
+  const order = new Map(m.childrenOf(data, null).flatMap((r) => m.subtree(data, r.id)).map((n, i) => [n.id, i]));
+  return `<section class="past">
+    <h1>過去の記録</h1>
+    <div class="month">${arrow(shift(-1), month > first, '前の月', '←')}<h2>${y}年${mo}月</h2>${arrow(shift(1), month < today().slice(0, 7), '次の月', '→')}</div>
+    <div class="calendar">${[...'日月火水木金土'].map((d) => `<span class="wd">${d}</span>`).join('')}${'<span></span>'.repeat(blanks)}${cells.join('')}</div>
+    ${days.size ? `<p class="best">トレーニングした日 <b>${days.size}日</b></p>` : '<p class="note">この月の記録はありません。</p>'}
+    ${[...days].sort(([a], [b]) => (a < b ? 1 : -1)).map(([date, list]) => `
+      <section class="day" id="day-${date}"><h3>${fmtDate(date)}(${weekday(date)})</h3>
+      <ol class="history">${list.sort((a, b) => order.get(a.nodeId) - order.get(b.nodeId)).map((s) => `
+        <li><a class="wide" href="#/n/${encodeURIComponent(s.nodeId)}/${date}">
+          <span class="what"><b>${esc(m.pathOf(data, s.nodeId).map((n) => n.name).join(' / '))}</b><span>${setsText(s.sets)}</span></span>
+          ${verdictTag(verdict(m.sessionsOf(data, s.nodeId), s))}</a></li>`).join('')}</ol></section>`).join('')}
+  </section>`;
 }
 
 function renderGate(message = '') {
@@ -223,8 +257,9 @@ function renderAction() {
 function renderPage() {
   const page = $('#page');
   const node = ui.nodeId && m.getNode(data, ui.nodeId);
-  document.body.dataset.view = node ? 'node' : 'home';
-  document.title = node ? `${node.name} – 漸進性過負荷` : '漸進性過負荷';
+  document.body.dataset.view = node ? 'node' : ui.month ? 'log' : 'home';
+  document.title = node ? `${node.name} – 漸進性過負荷` : ui.month ? '過去の記録 – 漸進性過負荷' : '漸進性過負荷';
+  if (!node && ui.month) { page.innerHTML = renderPast(ui.month); renderAction(); return; }
   if (!node) { page.innerHTML = renderHome(); renderAction(); return; }
 
   const kids = m.childrenOf(data, node.id);
@@ -287,9 +322,14 @@ function renderLog() {
     return `<li class="set ${kind}"><span class="set-no">${no}</span>${stepper(kind, i, 'weight', s.weight, label)}${stepper(kind, i, 'reps', s.reps, label)}
       <button type="button" class="check" data-act="check" data-kind="${kind}" data-i="${i}" data-focus="check-${no}" aria-pressed="${kind === 'done'}" aria-label="${label}を記録">${kind === 'done' ? '✓' : ''}</button></li>`;
   };
+  const previous = m.sessionsOf(data, id).filter((s) => s.date < date).at(-1);
+  const copied = ui.copied.has(`${id}|${date}`);
   $('#log').innerHTML = `
-    <div class="section-head"><h2>セットを記録</h2>
+    <div class="section-head"><h2>${date === today() ? 'セットを記録' : `${fmtDate(date)} の記録`}</h2>
       <label class="date-field"><span class="vh">記録する日付</span><input type="date" value="${date}" max="${today()}" data-act-change="date" data-focus="date"></label></div>
+    ${date === today() ? '' : '<button type="button" class="text-btn" data-act="back-today">今日の入力に戻る</button>'}
+    ${previous ? `<div class="previous"><p><span>前回 ${fmtDate(previous.date)}</span> ${setsText(previous.sets)}</p>
+      ${done.length < previous.sets.length ? `<button type="button" data-act="${copied ? 'use-target' : 'copy-previous'}" data-focus="copy">${copied ? '目標に戻す' : '前回をコピー'}</button>` : ''}</div>` : ''}
     <div class="set-head" aria-hidden="true"><span>セット</span><span>重量 kg</span><span>レップ数</span><span>完了</span></div>
     <ol class="sets">${done.map((s, i) => row(s, 'done', i, i + 1)).join('')}${pending.map((s, i) => row(s, 'pending', i, done.length + i + 1)).join('')}</ol>
     <div class="set-actions"><button type="button" class="text-btn" data-act="add-set" data-focus="add-set">セットを増やす</button>
@@ -445,7 +485,7 @@ async function chooseImport(file) {
       <div class="actions"><button type="button" data-act="close">キャンセル</button><button type="button" class="solid" id="replace">置き換える</button></div>`;
     $('#replace').onclick = () => {
       data = next;
-      ui.pending.clear();
+      clearDrafts();
       commit();
       dialog.close();
       goto(null);
@@ -463,11 +503,13 @@ function goto(id) {
 }
 function route() {
   if (locked()) { renderGate(); return; }
-  const raw = location.hash.match(/^#\/n\/(.+)$/)?.[1];
+  const [, raw, date] = location.hash.match(/^#\/n\/([^/]+)(?:\/(\d{4}-\d{2}-\d{2}))?$/) ?? [];
+  const past = location.hash.match(/^#\/log(?:\/(\d{4}-(?:0[1-9]|1[0-2])))?$/);
   const node = raw && data.nodes.find((n) => encodeURIComponent(n.id) === raw);
   ui.nodeId = node ? node.id : null;
-  if (node) ui.movingId = null;
-  ui.date = null;
+  ui.month = past ? past[1] ?? today().slice(0, 7) : null;
+  if (node || past) ui.movingId = null;
+  ui.date = date && date < today() ? date : null;
   ui.showAll = false;
   if (ui.movingId && m.getNode(data, ui.movingId)) { showMoving(); return; }
   render();
@@ -506,6 +548,23 @@ const actions = {
     pending.push({ ...last });
     renderRecord();
   },
+  // 入力欄に写すだけで、記録は「完了」を押したときに行う
+  'copy-previous'() {
+    const [id, date] = [ui.nodeId, currentDate()];
+    const previous = m.sessionsOf(data, id).filter((s) => s.date < date).at(-1);
+    const done = m.getSession(data, id, date)?.sets.length ?? 0;
+    ui.pending.set(`${id}|${date}`, previous.sets.slice(done).map((s) => ({ ...s })));
+    ui.copied.add(`${id}|${date}`);
+    renderRecord();
+  },
+  'use-target'() {
+    const key = `${ui.nodeId}|${currentDate()}`;
+    ui.pending.delete(key);
+    ui.copied.delete(key);
+    renderRecord();
+  },
+  'back-today'() { ui.date = null; renderRecord(); },
+  jump({ date }) { $(`#day-${date}`).scrollIntoView({ block: 'start' }); },
   'remove-set'() { pendingSets(ui.nodeId, currentDate()).pop(); renderRecord(); },
   metric({ metric }) { ui.metric = metric; keepFocus(renderProgress); },
   'show-all'() { ui.showAll = true; renderProgress(); },
@@ -603,7 +662,7 @@ document.addEventListener('submit', (e) => {
     node.name = name;
     node.settings = settings;
     m.moveNode(data, node.id, parentId);
-    ui.pending.clear(); // 設定変更を未記録セットの目標に反映する
+    clearDrafts(); // 設定変更を未記録セットの目標に反映する
     commit();
     dialog.close();
     render();
@@ -615,7 +674,7 @@ window.addEventListener('hashchange', route);
 window.addEventListener('storage', (e) => {
   if (!store.isDataKey(e.key)) return;
   data = store.load();
-  ui.pending.clear();
+  clearDrafts();
   if (dialog.open) dialog.close();
   route();
 });
