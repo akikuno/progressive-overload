@@ -613,4 +613,18 @@ async function start() {
   if (!locked()) { sync?.sync(); navigator.storage?.persist?.(); }
 }
 start();
-if ('serviceWorker' in navigator && location.hostname !== 'localhost') navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator && location.hostname !== 'localhost') {
+  navigator.serviceWorker.register('sw.js');
+  // 新しい版が届いたら読み込み直す。操作を始めていたら、入力中の値を消さないよう知らせるだけにする。
+  let touched = false;
+  for (const type of ['pointerdown', 'keydown']) addEventListener(type, () => { touched = true; }, { once: true });
+  let reloadTimer;
+  navigator.serviceWorker.addEventListener('message', (e) => {
+    if (e.data !== 'updated') return;
+    clearTimeout(reloadTimer); // 全ファイルの更新が済むのを待つ
+    reloadTimer = setTimeout(() => {
+      if (touched) say('アプリが更新されました。開き直すと反映されます。');
+      else location.reload();
+    }, 1500);
+  });
+}
